@@ -1,0 +1,38 @@
+# --- Python & Django
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+*.sock
+*.egg-info/
+.coverage
+htmlcov/
+.env
+.env.*.local
+.env.bak.*
+
+# --- Virtualenv
+venv/
+.envrc
+.venv/
+
+# --- Django artifacts
+*.sqlite3
+static/
+staticfiles/
+media/
+
+# --- Deployment layout on server
+releases/
+current
+backups/
+
+# --- Editors/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Misc
+dist/
+build/

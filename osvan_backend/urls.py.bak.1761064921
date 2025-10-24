@@ -1,0 +1,37 @@
+from django.contrib import admin
+from django.urls import path, include
+from django.http import JsonResponse
+from django.conf import settings
+from django.conf.urls.static import static
+
+# ✅ required imports
+from core.views_auth import EmailLoginTokenView
+from rest_framework_simplejwt.views import TokenRefreshView
+
+def index(request):
+    return JsonResponse({
+        "message": "Welcome to the Osvan Fintech API",
+        "version": "v1",
+        "status": "running"
+    })
+
+def healthz(request):
+    return JsonResponse({"ok": True, "status": "healthy"})
+
+urlpatterns = [
+    # ✅ EMAIL-ONLY token obtain (custom view)
+    path("api/token/", EmailLoginTokenView.as_view(), name="token_obtain_pair"),
+    # ✅ SimpleJWT refresh
+    path("api/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+
+    path("", index),
+    path("healthz/", healthz),
+    path("admin/", admin.site.urls),
+
+    # If your project uses core.urls_api, keep it; otherwise switch to core.urls.
+    path("api/", include(("core.urls_api", "core"), namespace="core")),
+]
+
+# Serve media files in development
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

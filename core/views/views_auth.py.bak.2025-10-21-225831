@@ -1,0 +1,84 @@
+from django.contrib.auth import get_user_model
+from django.db.models import Q
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import serializers, status
+from rest_framework.permissions import AllowAny
+from rest_framework_simplejwt.tokens import RefreshToken
+
+class _EmailLoginInputSerializer(serializers.Serializer):
+    email = serializers.CharField()   # accept email or username in this field
+    password = serializers.CharField()
+
+class EmailLoginTokenView(APIView):
+    """
+    POST /api/token/
+    Body: { "email": "<email or username>", "password": "<password>" }
+    Success: { "access": "...", "refresh": "..." }
+    Errors:
+      400 - missing fields
+      401 - invalid credentials
+      403 - inactive user
+    """
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
+
+    def post(self, request, *args, **kwargs):
+        ser = _EmailLoginInputSerializer(data=request.data)
+        if not ser.is_valid():
+            return Response({"detail": "email and password are required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        email_or_username = ser.validated_data["email"]
+        password = ser.validated_data["password"]
+
+        User = get_user_model()
+        user = User.objects.filter(
+            Q(email__iexact=email_or_username) | Q(username__iexact=email_or_username)
+        ).first()
+
+        # invalid creds or user not found
+        if not user or not user.check_password(password):
+            return Response({"detail": "Invalid email or password"}, status=status.HTTP_401_UNAUTHORIZED)
+
+        # inactive guard
+        if getattr(user, "is_active", True) is False:
+            return Response({"detail": "User is inactive"}, status=status.HTTP_403_FORBIDDEN)
+
+        # issue tokens
+        refresh = RefreshToken.for_user(user)
+        data = {"refresh": str(refresh), "access": str(refresh.access_token)}
+        return Response(data, status=status.HTTP_200_OK)
+
+# ---- compatibility stubs to satisfy core/urls.py imports ----
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+
+class PasswordChangeView(APIView):
+    permission_classes = (AllowAny,)
+    def post(self, request, *args, **kwargs):
+        return Response({"detail": "Not implemented"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+
+class PasswordResetView(APIView):
+    permission_classes = (AllowAny,)
+    def post(self, request, *args, **kwargs):
+        return Response({"detail": "Not implemented"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+
+class PasswordResetConfirmView(APIView):
+    permission_classes = (AllowAny,)
+    def post(self, request, *args, **kwargs):
+        return Response({"detail": "Not implemented"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+
+class LogoutView(APIView):
+    permission_classes = (AllowAny,)
+    def post(self, request, *args, **kwargs):
+        return Response({"detail": "Not implemented"}, status=status.HTTP_501_NOT_IMPLEMENTED)
+# -------------------------------------------------------------
+
+# ---- auto-added stubs to satisfy core.urls imports ----
+
+class PasswordResetRequestView(APIView):
+    permission_classes = (AllowAny,)
+    def post(self, request, *args, **kwargs):
+        return Response({"detail": "PasswordResetRequestView not implemented"}, status=status.HTTP_501_NOT_IMPLEMENTED)

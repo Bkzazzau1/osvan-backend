@@ -1,0 +1,13 @@
+[0;1;32m●[0m osvan.service - Osvan Django (gunicorn)
+     Loaded: loaded (]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service/etc/systemd/system/osvan.service]8;;; [0;1;32menabled[0m; preset: [0;1;32menabled[0m)
+    Drop-In: /etc/systemd/system/osvan.service.d
+             └─]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/kill.confkill.conf]8;;, ]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/override.confoverride.conf]8;;
+     Active: [0;1;32mactive (running)[0m since Thu 2025-10-02 08:22:03 UTC; 12ms ago
+   Main PID: 543245 (gunicorn)
+      Tasks: 1[0;38;5;245m (limit: 7049)[0m
+     Memory: 2.5M
+        CPU: 7ms
+     CGroup: /system.slice/osvan.service
+             └─[0;38;5;245m543245 /srv/osvan_backend/venv/bin/python3 /srv/osvan_backend/venv/bin/gunicorn osvan_backend.wsgi:application --bind 127.0.0.1:8001 --workers 3 --timeout 60 --access-logfile - --error-logfile -[0m
+
+Oct 02 08:22:03 server1.osvan.africa systemd[1]: Started osvan.service - Osvan Django (gunicorn).

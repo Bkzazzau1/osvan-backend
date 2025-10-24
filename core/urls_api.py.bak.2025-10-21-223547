@@ -1,0 +1,11 @@
+# core/urls_api.py
+from django.urls import path, include
+from core.views.webhook_views import brails_collection_webhook
+
+urlpatterns = [
+    # keep everything you already have in core/urls.py under /api/...
+    path("", include("core.urls")),
+
+    # Brails webhook (final URL: /api/webhooks/brails/collections/)
+    path("webhooks/brails/collections/", brails_collection_webhook, name="brails-collection-webhook"),
+]

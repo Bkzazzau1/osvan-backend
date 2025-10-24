@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+from typing import Any, Optional, Callable, List, cast
+from importlib import import_module
+
+from django.urls import path, URLPattern
+from django.http.response import HttpResponseBase
+
+# DRF
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated, IsAdminUser
+
+# SimpleJWT (clean aliases)
+from rest_framework_simplejwt.views import (
+    TokenObtainPairView,
+    TokenRefreshView as JWTTokenRefreshView,
+)
+
+# ── Core Views
+# Accounts / Me
+from core.accounts.views import MeView
+
+# 💳 Cards (User)
+from core.views.card_views import (
+    CardListView,
+    CardPINView,
+    CardRequestView,
+    CardStatementPDFView,
+    CardWithdrawSimpleView,
+    DeleteCardView,
+    FreezeCardView,
+    UnfreezeCardView,
+    DeductCardBalanceView,
+    WithdrawFromCardView,
+)
+
+# 💼 Wallets & Transactions
+# AUTH_IMPORT_DEGRADED_GUARD
+import logging as _authlog
+try:
+    from core.views.views_auth import (
+        EmailLoginTokenView,
+        PasswordResetRequestView,
+        PasswordChangeView,
+        PasswordResetConfirmView,
+        LoginView,
+        LogoutView,
+    )
+    _authlog.getLogger(__name__).info("auth views fully imported")
+except Exception as _e:
+    _authlog.getLogger(__name__).exception("auth views degraded import: %s", _e)
+    from core.views.views_auth import EmailLoginTokenView  # minimal required for /api/token/
+    PasswordResetRequestView = None
+    PasswordResetConfirmView = None
+    PasswordChangeView = None
+    LoginView = None
+    LogoutView = None
+ (
+    PasswordChangeView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+)
+from core.views.views_profile import ProfileMeView, ProfileUpdateView
+from core.views.wallet_views import (
+    WalletListView,
+    AddMoneyView,
+    CreateWalletView,
+    WalletToCardTransferView,
+    CardToWalletTransferView,
+    WalletTransferView,
+    FiatToCryptoTransferView,
+    CryptoToFiatTransferView,
+)
+from core.views.transaction_views import TransactionListView
+from core.views.funding_views import FundViaCardView, AddMoneyDynamicFieldsView
+
+# 📜 Bills & Conversion
+from core.views.bill_views import BillPaymentView
+from core.views.conversion_views import ConvertCurrencyView
+
+# 💸 Transfers (fiat)
+from core.views.send_money_view import SendMoneyView, TransferEstimateView
+
+# 🔐 Auth / OTP / PIN (custom)
+from core.views.auth_views import (
+    RegisterView,
+    RequestOTPView,
+    VerifyOTPView,
+    LoginView,
+    TokenRefreshView,  # custom refresh
+    LogoutView,
+    ResetPasswordRequestView,
+    ResetPasswordConfirmView,
+    SetPinView,
+    ChangePinView,
+)
+
+# 💳 Cards (Admin)
+from core.views.card_admin_views import (
+    AdminAdjustCardBalanceView,
+    AdminAssignCardView,
+    AdminCardListView,
+    AdminDeleteCardView,
+    AdminFreezeCardView,
+    AdminUnfreezeCardView,
+)
+
+# 🏦 Virtual Accounts & Webhooks
+from core.views.virtual_account_views import (
+    AdminVirtualAccountList,
+    VirtualAccountView,
+    brails_webhook,
+)
+from core.views.admin_virtual_account_views import AdminResyncVirtualAccount
+
+# 📦 Collections & webhook
+from core.views.collections_views import CollectionDetailsView
+from core.views.webhook_views import brails_collection_webhook
+from core.views import admin_collection_views as admin_views
+
+# 🩺 System
+from core.views.system_views import HealthView, VersionView
+
+# 🌍 Meta
+from core.views.meta_views import BeneficiarySchemaView, PayoutCountriesView
+from core.views.meta_config_views import AppConfigView  # Control API
+
+# ✅ Bitnob webhook (customer)
+from core.views.bitnob_webhooks import BitnobStablecoinWebhook
+
+# 🪙 Crypto (Admin)
+from core.views.admin_crypto_views import (
+    AdminAddressList,
+    AdminAddressWhitelist,
+    AdminAddressBlacklist,
+    AdminCryptoAssetList,
+    AdminCryptoAssetUpdate,
+    AdminCryptoTxList,
+    AdminCryptoTxReview,
+    AdminCryptoTxStatusOverride,
+    AdminUserWallets,
+    AdminUserCryptoFreeze,
+    AdminUserCryptoAdjust,
+)
+
+# ── Optional modules (safe fallback if missing)
+try:
+    from core.views_profile import LimitsView, CloseAccountRequestView  # type: ignore
+except Exception:
+    class _ProfileFallback(APIView):
+        permission_classes = [IsAuthenticated]
+        def get(self, request, *args, **kwargs):
+            return Response({"error": "profile module not enabled"}, status=501)
+        def post(self, request, *args, **kwargs):
+            return Response({"error": "profile module not enabled"}, status=501)
+    LimitsView = _ProfileFallback  # type: ignore
+    CloseAccountRequestView = _ProfileFallback  # type: ignore
+
+# ─────────────────────────────────────────────────────────────
+# Helpers / fallbacks
+# ─────────────────────────────────────────────────────────────
+FBV = Callable[..., HttpResponseBase]
+
+try:
+    _cv: Any = import_module("core.views.crypto_views")
+except Exception:
+    _cv = None
+
+
+class _NotImplementedView(APIView):
+    """Fallback so reverse('core:<name>') still works when feature is off."""
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        return Response({"error": "feature not enabled"}, status=501)
+    def post(self, request, *args, **kwargs):
+        return Response({"error": "feature not enabled"}, status=501)
+
+
+def _resolve_crypto_view(view_name: str) -> type[APIView]:
+    """Return crypto view class if available; else a 501 stub."""
+    if _cv is not None and hasattr(_cv, view_name):
+        ViewCls = getattr(_cv, view_name)
+        try:
+            if issubclass(ViewCls, APIView):
+                return ViewCls
+        except TypeError:
+            pass
+    return _NotImplementedView
+
+
+def _maybe_crypto(route: str, view_name: str, name: Optional[str] = None) -> URLPattern:
+    ViewCls = _resolve_crypto_view(view_name)
+    cls_name = getattr(ViewCls, "__name__", view_name)
+    return path(route, ViewCls.as_view(), name=(name or cls_name))
+
+
+# ── Admin Crypto Summary (simple reachability ping)
+class AdminCryptoSummaryView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    def get(self, request):
+        return Response({"ok": True, "summary": {}})
+
+
+# ─────────────────────────────────────────────────────────────
+# URLS
+# ─────────────────────────────────────────────────────────────
+app_name = "core"
+
+urlpatterns: List[URLPattern] = [
+    # 💼 Wallets
+    path("wallets/", WalletListView.as_view(), name="wallets"),
+    path("wallets/create/", CreateWalletView.as_view(), name="wallet_create"),
+    path("wallets/add-money/", AddMoneyView.as_view(), name="wallet_add_money"),
+    path("wallets/transactions/", TransactionListView.as_view(), name="wallet_transactions"),
+    path("wallets/fund-via-card/", FundViaCardView.as_view(), name="fund_via_card"),
+    path("add-money/fields/", AddMoneyDynamicFieldsView.as_view(), name="add_money_fields"),
+
+    # 🔁 Wallet ↔ Card
+    path("wallets/transfer/wallet-to-card/", WalletToCardTransferView.as_view(), name="wallet_to_card"),
+    path("wallets/transfer/card-to-wallet/", CardToWalletTransferView.as_view(), name="card_to_wallet"),
+
+    # 🔁 Wallet ↔ Wallet (fiat)
+    path("wallets/transfer/wallet-to-wallet/", WalletTransferView.as_view(), name="wallet_to_wallet"),
+
+    # 🧾 PDF statement (card)
+    path("cards/<str:card_id>/statement.pdf", CardStatementPDFView.as_view(), name="card_statement_pdf"),
+
+    # 🪙 Fiat ↔ Crypto conversions (customer)
+    path("wallets/convert/fiat-to-crypto/", FiatToCryptoTransferView.as_view(), name="fiat_to_crypto"),
+    path("wallets/convert/crypto-to-fiat/", CryptoToFiatTransferView.as_view(), name="crypto_to_fiat"),
+
+    # 👤 Profile (canonical, no embedded /api/v1)
+    path("profile/me", ProfileMeView.as_view(), name="profile-me"),
+    path("profile/update", ProfileUpdateView.as_view(), name="profile-update"),
+    path("profile/limits", LimitsView.as_view(), name="profile-limits"),
+    path("profile/close-account-request", CloseAccountRequestView.as_view(), name="profile-close-account-request"),
+
+    # 📦 Collections
+    path("admin/collections/<str:reference>/approve/", cast(FBV, admin_views.approve_collection), name="admin_collection_approve"),
+    path("admin/collections/<str:reference>/reject/", cast(FBV, admin_views.reject_collection), name="admin_collection_reject"),
+    path("wallets/collection-details/", CollectionDetailsView.as_view(), name="collection_details"),
+
+    # Collections webhooks (primary + alias)
+    path("wallets/collections/webhook/", cast(FBV, brails_collection_webhook), name="collection_webhook"),
+    path("webhooks/brails/collections/", cast(FBV, brails_collection_webhook), name="collection_webhook_alias"),
+
+    # 🏦 Virtual Accounts (customer + admin)
+    path("admin/virtual-accounts/", AdminVirtualAccountList.as_view(), name="admin_virtual_account_list"),
+    path("admin/virtual-accounts/resync/<int:user_id>/", AdminResyncVirtualAccount.as_view(), name="admin_virtual_account_resync"),
+    path("wallets/virtual-account/", VirtualAccountView.as_view(), name="get_or_create_virtual_account"),
+    path("wallets/virtual-account/all/", AdminVirtualAccountList.as_view(), name="admin_virtual_accounts"),
+
+    # VA webhooks (primary + alias)
+    path("wallets/webhook/", cast(FBV, brails_webhook), name="brails_virtual_account_webhook"),
+    path("webhooks/brails/va/", cast(FBV, brails_webhook), name="brails_virtual_account_webhook_alias"),
+    path("api/webhooks/brails/collections/", brails_collection_webhook, name="brails-collection-webhook"),
+
+    # 🪪 Auth (custom)
+    path("auth/register/", RegisterView.as_view(), name="auth_register"),
+    path("auth/request-otp/", RequestOTPView.as_view(), name="auth_request_otp"),
+    path("auth/verify-otp/", VerifyOTPView.as_view(), name="auth_verify_otp"),
+    path("auth/login/", LoginView.as_view(), name="auth_login"),
+    path("auth/refresh/", TokenRefreshView.as_view(), name="auth_refresh_custom"),
+    path("auth/logout/", LogoutView.as_view(), name="auth_logout"),
+    path("auth/reset-password/", ResetPasswordRequestView.as_view(), name="auth_reset_password"),
+    path("auth/reset-password/confirm/", ResetPasswordConfirmView.as_view(), name="auth_reset_password_confirm"),
+    path("auth/set-pin/", SetPinView.as_view(), name="auth_set_pin"),
+    path("auth/change-pin/", ChangePinView.as_view(), name="auth_change_pin"),
+
+    # 👤 Account mini (accounts app)
+    path("auth/me", MeView.as_view(), name="auth_me"),
+
+    # 💳 Cards (User)
+    path("cards/", CardListView.as_view(), name="list_cards"),
+    path("cards/list/", CardListView.as_view(), name="list_cards_alias"),
+    path("cards/request/", CardRequestView.as_view(), name="request_card"),
+    path("cards/<str:card_id>/pin/", CardPINView.as_view(), name="card_pin"),
+    path("cards/<str:card_id>/freeze/", FreezeCardView.as_view(), name="freeze_card"),
+    path("cards/<str:card_id>/unfreeze/", UnfreezeCardView.as_view(), name="unfreeze_card"),
+    path("cards/<str:card_id>/", DeleteCardView.as_view(), name="delete_card"),
+    path("cards/fund-wallet/", FundViaCardView.as_view(), name="fund_via_card_alias"),
+    path("cards/<int:pk>/deduct/", DeductCardBalanceView.as_view(), name="card_deduct"),
+    path("cards/<str:card_id>/withdraw/", WithdrawFromCardView.as_view(), name="card_withdraw"),
+    path("cards/withdraw/", CardWithdrawSimpleView.as_view(), name="card_withdraw_simple"),
+
+    # 💳 Cards (Admin)
+    path("admin/cards/", AdminCardListView.as_view(), name="admin_card_list"),
+    path("admin/cards/<int:card_id>/freeze/", AdminFreezeCardView.as_view(), name="admin_card_freeze"),
+    path("admin/cards/<int:card_id>/unfreeze/", AdminUnfreezeCardView.as_view(), name="admin_card_unfreeze"),
+    path("admin/cards/<int:card_id>/adjust/", AdminAdjustCardBalanceView.as_view(), name="admin_card_adjust_balance"),
+    path("admin/cards/<int:card_id>/delete/", AdminDeleteCardView.as_view(), name="admin_card_delete"),
+    path("admin/cards/assign/", AdminAssignCardView.as_view(), name="admin_assign_card"),
+
+    # 💸 Transfers (fiat P2P)
+    path("transfer/estimate/", TransferEstimateView.as_view(), name="transfer_estimate"),
+    path("transfer/send/", SendMoneyView.as_view(), name="send_money"),
+
+    # 🌍 Meta
+    path("meta/app-config/", AppConfigView.as_view(), name="app_config"),
+    path("meta/payout-countries/", PayoutCountriesView.as_view(), name="payout_countries"),
+    path("meta/beneficiary-schema/", BeneficiarySchemaView.as_view(), name="beneficiary_schema"),
+
+    
+
+    # ✅ Bitnob webhook (customer)
+    path("crypto/bitnob/stablecoin/webhook/", BitnobStablecoinWebhook.as_view(), name="bitnob_stablecoin_webhook"),
+
+    # 🧾 Bills
+    path("bills/pay/", BillPaymentView.as_view(), name="bill_pay"),
+
+    # 🔁 Currency Conversion (generic)
+    path("convert/", ConvertCurrencyView.as_view(), name="convert_currency"),
+
+    # 🪙 Crypto Admin (addresses, assets, txs, user wallets)
+    path("admin/crypto/addresses/", AdminAddressList.as_view(), name="admin_crypto_addresses"),
+    path("admin/crypto/addresses/<int:pk>/whitelist/", AdminAddressWhitelist.as_view(), name="admin_crypto_addr_whitelist"),
+    path("admin/crypto/addresses/<int:pk>/blacklist/", AdminAddressBlacklist.as_view(), name="admin_crypto_addr_blacklist"),
+    path("admin/crypto/assets/", AdminCryptoAssetList.as_view(), name="admin_crypto_assets"),
+    path("admin/crypto/assets/<int:pk>/", AdminCryptoAssetUpdate.as_view(), name="admin_crypto_asset_update"),
+    path("admin/crypto/txs/", AdminCryptoTxList.as_view(), name="admin_crypto_txs"),
+    path("admin/crypto/txs/<int:pk>/review/", AdminCryptoTxReview.as_view(), name="admin_crypto_tx_review"),
+    path("admin/crypto/txs/<int:pk>/status/", AdminCryptoTxStatusOverride.as_view(), name="admin_crypto_tx_status"),
+    path("admin/users/<int:user_id>/crypto/wallets/", AdminUserWallets.as_view(), name="admin_user_crypto_wallets"),
+    path("admin/users/<int:user_id>/crypto/freeze/", AdminUserCryptoFreeze.as_view(), name="admin_user_crypto_freeze"),
+    path("admin/users/<int:user_id>/crypto/adjust/", AdminUserCryptoAdjust.as_view(), name="admin_user_crypto_adjust"),
+
+    # Tiny admin summary
+    path("admin/crypto/summary/", AdminCryptoSummaryView.as_view(), name="admin_crypto_summary"),
+
+    # 🩺 System
+    path("health/", HealthView.as_view(), name="health"),
+    path("version/", VersionView.as_view(), name="version"),
+]
+
+# 🪙 Crypto (customer) — mapped even if feature is off (returns 501 fallback)
+_crypto_map = [
+    ("transfer/crypto/",            "CryptoTransferView",        "crypto_transfer"),
+    ("crypto/send/",                "CryptoSendView",            "crypto_send"),
+    ("crypto/receive/",             "CryptoReceiveView",         "crypto_receive"),
+    ("crypto/wallet-info/",         "CryptoWalletInfoView",      "crypto_wallet_info"),
+    ("wallets/crypto-addresses/",   "CryptoWalletListView",      "crypto_wallets"),
+    ("crypto/qr/<str:ticker>/",     "CryptoAddressQRCodeView",   "crypto_qr"),
+    ("crypto/balances/",            "CryptoBalancesView",        "crypto_balances"),
+    ("crypto/transactions/",        "CryptoTransactionsView",    "crypto_transactions"),
+    ("crypto/address/",             "CryptoGenerateAddressView", "crypto_generate_address"),
+    ("crypto/cashout/",             "CryptoCashoutView",         "crypto_cashout"),
+    ("crypto/convert/",             "CryptoConvertView",         "crypto_convert"),
+    ("crypto/webhook/",             "CryptoWebhookView",         "crypto_webhook"),
+]
+
+# ✅ Flutter FE endpoints under pseudo-/v1/* (only if your crypto FE expects them)
+_fe_map = [
+    ("v1/crypto/coins",             "CryptoCoinsView",           "crypto_coins"),
+    ("v1/crypto/address",           "CryptoAddressView",         "crypto_address"),
+    ("v1/crypto/send/quote",        "CryptoSendQuoteView",       "crypto_send_quote"),
+    ("v1/crypto/send/confirm",      "CryptoSendConfirmView",     "crypto_send_confirm"),
+    ("v1/crypto/transactions",      "CryptoTransactionsFEView",  "crypto_transactions_fe"),
+    ("v1/wallets/crypto-balances",  "CryptoBalancesFEView",      "crypto_balances_fe"),
+]
+
+urlpatterns += [_maybe_crypto(r, v, n) for (r, v, n) in _fe_map]
+urlpatterns += [_maybe_crypto(r, v, n) for (r, v, n) in _crypto_map]
+
+# ── SimpleJWT endpoints (clean + optional compatibility aliases)
+jwt_patterns = [
+    path("auth/jwt/login/",   TokenObtainPairView.as_view(),  name="auth_login_jwt"),
+    path("auth/jwt/refresh/", JWTTokenRefreshView.as_view(),  name="auth_refresh_jwt"),
+
+    # Optional aliases many clients probe (ok to keep)
+    path("api/v1/auth/login",    TokenObtainPairView.as_view(),  name="auth_login_v1_noslash"),
+    path("api/v1/auth/refresh",  JWTTokenRefreshView.as_view(),  name="auth_refresh_v1_noslash"),
+    path("api/v1/auth/login/",   TokenObtainPairView.as_view(),  name="auth_login_v1"),
+    path("api/v1/auth/refresh/", JWTTokenRefreshView.as_view(),  name="auth_refresh_v1"),
+]
+urlpatterns += jwt_patterns
+
+
+# AUTH_URLPATTERNS_CONDITIONAL
+try:
+    # Only append endpoints whose views exist
+    _safe_patterns = []
+    if PasswordResetRequestView:
+        _safe_patterns.append(path("auth/password-reset/", PasswordResetRequestView.as_view()))
+    if PasswordResetConfirmView:
+        _safe_patterns.append(path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view()))
+    if PasswordChangeView:
+        _safe_patterns.append(path("auth/password-change/", PasswordChangeView.as_view()))
+    if LoginView:
+        _safe_patterns.append(path("auth/login/", LoginView.as_view()))
+    if LogoutView:
+        _safe_patterns.append(path("auth/logout/", LogoutView.as_view()))
+    urlpatterns += _safe_patterns
+except NameError:
+    # If the names aren't in scope, ignore quietly
+    pass

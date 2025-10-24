@@ -1,0 +1,53 @@
+[0;1;34m# ]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service/etc/systemd/system/osvan.service]8;;[0m
+[Unit]
+Description=Osvan Django (gunicorn)
+After=network.target
+
+[Service]
+User=osvan
+Group=osvan
+WorkingDirectory=/srv/osvan_backend
+EnvironmentFile=/etc/osvan.env
+ExecStart=/srv/osvan_backend/venv/bin/gunicorn osvan_backend.wsgi:application \
+  --bind 127.0.0.1:8001 \
+  --workers 3 \
+  --timeout 60 \
+  --access-logfile - \
+  --error-logfile -
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+[0;1;34m# ]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/kill.conf/etc/systemd/system/osvan.service.d/kill.conf]8;;[0m
+[Service]
+# Ensure all workers die on stop/restart
+KillMode=control-group
+TimeoutStopSec=15s
+
+[0;1;34m# ]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/override.conf/etc/systemd/system/osvan.service.d/override.conf]8;;[0m
+[Service]
+# --- Core Django settings ---
+Environment="DJANGO_SETTINGS_MODULE=osvan_backend.settings.prod"
+Environment="SECRET_KEY=change-this-to-a-long-random-string"
+
+# --- Database: use the same Postgres everywhere (no SQLite) ---
+Environment="DATABASE_URL=postgresql://osvan:Ch4ngeMe2025!@127.0.0.1:5432/osvan_db"
+Environment="DJANGO_DB_NAME=osvan_db"
+Environment="DJANGO_DB_USER=osvan"
+Environment="DJANGO_DB_PASSWORD=Ch4ngeMe2025!"
+Environment="DJANGO_DB_HOST=127.0.0.1"
+Environment="DJANGO_DB_PORT=5432"
+
+# --- CORS / CSRF / Hosts ---
+Environment="ALLOWED_HOSTS=fintech.osvan.africa,127.0.0.1,localhost"
+Environment="CSRF_TRUSTED_ORIGINS=https://fintech.osvan.africa"
+Environment="CORS_ALLOWED_ORIGIN_REGEXES=^http://localhost(:[0-9]+)?$,^http://127\\.0\\.0\\.1(:[0-9]+)?$"
+
+# --- Caching (Redis) ---
+Environment="REDIS_URL=redis://127.0.0.1:6379/1"
+
+# --- Security behind Nginx (Django honors X-Forwarded-Proto) ---
+# (the setting itself is in prod.py; this just documents intent)
+

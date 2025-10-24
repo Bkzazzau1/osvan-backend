@@ -1,0 +1,52 @@
+from django.contrib.auth import get_user_model, authenticate
+from rest_framework import exceptions
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+User = get_user_model()
+
+class EmailOrUsernameTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """
+    Accepts either {"email": "...", "password": "..."} or {"username": "...", "password": "..."}.
+    If 'email' is provided, we resolve it to the user's username before authenticating.
+    """
+
+    def validate(self, attrs):
+        identifier = attrs.get("email") or attrs.get("username")
+        password = attrs.get("password")
+
+        if not identifier or not password:
+            raise exceptions.ValidationError(
+                {"detail": "email/username and password required"}
+            )
+
+        user = None
+
+        # Try by email first
+        try:
+            u = User.objects.get(email__iexact=identifier)
+            auth_username_field = getattr(User, "USERNAME_FIELD", "username")
+            user = authenticate(
+                self.context.get("request"),
+                username=getattr(u, auth_username_field),
+                password=password,
+            )
+        except User.DoesNotExist:
+            # Fall back to whatever was passed (username or email-as-username)
+            user = authenticate(self.context.get("request"),
+                                username=identifier, password=password)
+
+        if user is None or not user.is_active:
+            raise exceptions.AuthenticationFailed(
+                "No active account found with the given credentials"
+            )
+
+        refresh = self.get_token(user)
+        return {
+            "refresh": str(refresh),
+            "access": str(refresh.access_token),
+        }
+
+
+class EmailOrUsernameTokenObtainPairView(TokenObtainPairView):
+    serializer_class = EmailOrUsernameTokenObtainPairSerializer
