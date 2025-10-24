@@ -1,8 +1,0 @@
-● osvan.service - Osvan Django (gunicorn)
-     Loaded: loaded (]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service/etc/systemd/system/osvan.service]8;;; [0;1;32menabled[0m; preset: [0;1;32menabled[0m)
-    Drop-In: /etc/systemd/system/osvan.service.d
-             └─]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/kill.confkill.conf]8;;, ]8;;file://server1.osvan.africa/etc/systemd/system/osvan.service.d/override.confoverride.conf]8;;
-     Active: activating (auto-restart) (Result: exit-code) since Thu 2025-10-02 08:19:43 UTC; 14ms ago
-    Process: 543098 ExecStart=/srv/osvan_backend/venv/bin/gunicorn osvan_backend.wsgi:application --bind 127.0.0.1:8001 --workers 3 --timeout 60 --access-logfile - --error-logfile - [0;1;31m(code=exited, status=203/EXEC)[0m
-   Main PID: 543098 (code=exited, status=203/EXEC)
-        CPU: 1ms
